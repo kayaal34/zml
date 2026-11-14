@@ -11,6 +11,7 @@ pub const Platform = struct {
         /// Called right after `poll`, with the samples it just filled. A row's device is its position in `devices`.
         processes: ?*const fn (platform: *Platform, scratch: std.mem.Allocator, samples: []const smi.Sample, out: *smi.ProcessList) smi.ProcessList.Error!void = null,
         deinit: ?*const fn (platform: *Platform) void = null,
+        host: ?*const fn (platform: *Platform, data: *smi.HostData) void = null,
     };
 };
 
@@ -18,6 +19,7 @@ pub const Collector = struct {
     devices: std.ArrayList(smi.Device) = .empty,
     processes: smi.DoubleBuffer(smi.ProcessList),
     host: smi.DoubleBuffer(smi.HostData),
+    host_once: smi.HostData,
     /// A source derives values from two polls, so a one-shot print runs two rounds.
     two_readings: bool = false,
 
@@ -40,7 +42,11 @@ pub const Collector = struct {
         scratch: std.heap.ArenaAllocator,
     };
 
-    const Side = struct { samples: []smi.Sample, processes: smi.ProcessList };
+    const Side = struct {
+        samples: []smi.Sample,
+        processes: smi.ProcessList,
+        host: smi.HostData = .{},
+    };
 
     pub fn init(arena: std.mem.Allocator, gpa: std.mem.Allocator, io: std.Io, options: Options) Collector {
         var host: smi.HostData = .{};
@@ -49,6 +55,7 @@ pub const Collector = struct {
         return .{
             .processes = .{ .values = .{ .init(gpa), .init(gpa) } },
             .host = .{ .values = .{ host, host } },
+            .host_once = host,
             .host_reader = host_reader,
             .host_scratch = .init(gpa),
             .arena = arena,
@@ -189,6 +196,11 @@ pub const Collector = struct {
             }
         }
 
+        if (platform.vtable.host) |measureHost| {
+            back.host = .{};
+            measureHost(platform, &back.host);
+        }
+
         source.sides.swap(self.io);
     }
 
@@ -212,8 +224,16 @@ pub const Collector = struct {
         _ = self.host_scratch.reset(.{ .retain_with_limit = scratch_retain_limit });
 
         const host = self.host.back();
-        host.* = self.host.front().*;
+        host.* = self.host_once;
         self.host_reader.sample(host);
+        for (self.sources.items) |source| {
+            if (source.platform.vtable.host == null) continue;
+            const measured = source.sides.lock(self.io).host;
+            source.sides.unlock(self.io);
+            inline for (@typeInfo(smi.HostData).@"struct".field_names) |field| {
+                if (@field(measured, field)) |value| @field(host, field) = value;
+            }
+        }
 
         self.processes.swap(self.io);
         self.host.swap(self.io);

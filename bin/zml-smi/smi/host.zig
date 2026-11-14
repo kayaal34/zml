@@ -17,4 +17,6 @@ pub const Data = struct {
     load_5: ?f32 = null,
     load_15: ?f32 = null,
     uptime_seconds: ?u64 = null,
+    cpu_power_mw: ?u64 = null,
+    system_power_mw: ?u64 = null,
 };
