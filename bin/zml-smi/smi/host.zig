@@ -1,8 +1,12 @@
-const DoubleBuffer = @import("zml-smi/double_buffer").DoubleBuffer;
+const builtin = @import("builtin");
 
-pub const HostInfo = DoubleBuffer(HostData);
+pub const Host = switch (builtin.os.tag) {
+    .linux => @import("host/linux.zig").Host,
+    .macos => @import("host/macos.zig").Host,
+    else => @compileError("zml-smi runs on Linux and macOS"),
+};
 
-pub const HostData = struct {
+pub const Data = struct {
     hostname: ?[]const u8 = null,
     kernel: ?[]const u8 = null,
     cpu_name: ?[]const u8 = null,
